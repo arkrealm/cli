@@ -1,6 +1,6 @@
 {
   "name": "arkrealm",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "ArkRealm modular full-stack starter kit CLI",
   "type": "module",
   "bin": {
