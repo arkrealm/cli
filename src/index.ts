@@ -110,6 +110,7 @@ async function scaffoldStandaloneApp(
   workspaceRoot: string,
   envTargetFile: ".env" | ".env.local",
   token?: string,
+  force = false,
 ) {
   const entry = modules[moduleName];
   if (!entry) {
@@ -123,6 +124,13 @@ async function scaffoldStandaloneApp(
   }
 
   const destDir = join(workspaceRoot, moduleName);
+  if (existsSync(destDir) && !force) {
+    console.log(
+      `Skipped ${moduleName} (already exists; pass --force to overwrite)`,
+    );
+    return;
+  }
+
   console.log(`Downloading ${moduleName} (${entry.repo})...`);
 
   await downloadTemplate(entry.repo, {
@@ -141,11 +149,21 @@ async function scaffoldStandaloneApp(
   console.log(`Done: ${moduleName}\n`);
 }
 
-function copyComposeTemplate(targetRoot: string, tier: "lite" | "paid") {
+function copyComposeTemplate(
+  targetRoot: string,
+  tier: "lite" | "paid",
+  force = false,
+) {
   const templatePath = join(__dirname, "templates", `docker-compose.${tier}.yml`);
   const destPath = join(targetRoot, "docker-compose.yml");
   if (!existsSync(templatePath)) {
     throw new Error(`Missing bundled template: ${templatePath}`);
+  }
+  if (existsSync(destPath) && !force) {
+    console.log(
+      "Skipped docker-compose.yml (already exists; pass --force to overwrite)\n",
+    );
+    return;
   }
   copyFileSync(templatePath, destPath);
   console.log("Created docker-compose.yml\n");
@@ -155,6 +173,7 @@ async function installModule(
   moduleName: string,
   targetRoot: string,
   token?: string,
+  force = false,
 ) {
   const entry = modules[moduleName];
   if (!entry) {
@@ -203,6 +222,12 @@ async function installModule(
         const srcPath = join(tmpDir, srcRel);
         const destPath = join(targetRoot, destRel);
         if (existsSync(srcPath)) {
+          if (existsSync(destPath) && !force) {
+            console.log(
+              `  Skipped ${destRel} (already exists; pass --force to overwrite)`,
+            );
+            continue;
+          }
           mkdirSync(join(destPath, ".."), { recursive: true });
           cpSync(srcPath, destPath, { recursive: true });
           console.log(`  Copied ${srcRel} -> ${destRel}`);
@@ -244,6 +269,7 @@ function printHelp() {
     "  arkrealm add <module> [--token <pat>]   Inject a manifest-based module into an existing project",
   );
   console.log("\nOptions:");
+  console.log("  --force           Overwrite existing files and directories");
   console.log("  --lite            Use free public demo repositories");
   console.log("  --token <pat>     GitHub Personal Access Token (or set ARKREALM_GITHUB_TOKEN)");
   console.log("  -v, --version     Show CLI version");
@@ -254,6 +280,7 @@ function printHelp() {
 async function main() {
   const args = process.argv.slice(2);
   const command = args[0];
+  const force = args.includes("--force");
 
   if (args.includes("-v") || args.includes("--version")) {
     console.log(getCliVersion());
@@ -268,13 +295,13 @@ async function main() {
   const token =
     getFlagValue(args, "--token") ?? process.env.ARKREALM_GITHUB_TOKEN;
 
-  if (command === "add") {
-    const moduleName = args[1];
+ if (command === "add") {
+    const moduleName = args[1] && !args[1].startsWith("--") ? args[1] : undefined;
     if (!moduleName) {
-      console.error("Usage: arkrealm add <module-name> [--token <github_pat>]");
+      console.error("Usage: arkrealm add <module-name> [--token <github_pat>] [--force]");
       process.exit(1);
     }
-    await installModule(moduleName, process.cwd(), token);
+    await installModule(moduleName, process.cwd(), token, force);
     return;
   }
 
@@ -288,14 +315,21 @@ async function main() {
       console.log(
         `Initializing ArkRealm Lite full-stack demo in ${targetRoot}...\n`,
       );
-      await scaffoldStandaloneApp("auth-api-demo", targetRoot, ".env", token);
+      await scaffoldStandaloneApp(
+        "auth-api-demo",
+        targetRoot,
+        ".env",
+        token,
+        force,
+      );
       await scaffoldStandaloneApp(
         "auth-ui-demo",
         targetRoot,
         ".env.local",
         token,
+        force,
       );
-      copyComposeTemplate(targetRoot, "lite");
+      copyComposeTemplate(targetRoot, "lite", force);
 
       console.log("ArkRealm Lite stack ready! Start all services with:\n");
       if (dirArg !== ".") {
@@ -311,16 +345,22 @@ async function main() {
 
     if (!token) {
       throw new Error(
-        'Pass --lite for the free demo, or provide --token <github_pat> (or ARKREALM_GITHUB_TOKEN) for the full production starter.',
+        "Pass --lite for the free demo, or provide --token <github_pat> (or ARKREALM_GITHUB_TOKEN) for the full production starter.",
       );
     }
 
     console.log(
       `Initializing ArkRealm Production full-stack starter in ${targetRoot}...\n`,
     );
-    await scaffoldStandaloneApp("auth-api", targetRoot, ".env", token);
-    await scaffoldStandaloneApp("auth-ui", targetRoot, ".env.local", token);
-    copyComposeTemplate(targetRoot, "paid");
+    await scaffoldStandaloneApp("auth-api", targetRoot, ".env", token, force);
+    await scaffoldStandaloneApp(
+      "auth-ui",
+      targetRoot,
+      ".env.local",
+      token,
+      force,
+    );
+    copyComposeTemplate(targetRoot, "paid", force);
 
     console.log("ArkRealm Production stack ready! Next steps:\n");
     console.log("  1. Review secrets in auth-api/.env and auth-ui/.env.local");
