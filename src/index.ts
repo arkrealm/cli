@@ -9,7 +9,8 @@ import {
   rmSync,
   mkdirSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import registry from "./registry.json" with { type: "json" };
 
 type RegistryEntry = {
@@ -29,7 +30,15 @@ type ModuleManifest = {
   postInstall?: string[];
 };
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
 const modules = registry as Record<string, RegistryEntry>;
+
+function getCliVersion(): string {
+  const pkgPath = resolve(__dirname, "..", "package.json");
+  if (!existsSync(pkgPath)) return "0.0.0";
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as { version?: string };
+  return pkg.version ?? "0.0.0";
+}
 
 function mergePackageJson(targetRoot: string, manifest: ModuleManifest) {
   const pkgPath = join(targetRoot, "package.json");
@@ -107,6 +116,12 @@ async function scaffoldStandaloneApp(
     throw new Error(`Unknown module "${moduleName}".`);
   }
 
+  if (entry.tier === "paid" && !token) {
+    throw new Error(
+      `"${moduleName}" requires GitHub access. Pass --token <github_pat> or set ARKREALM_GITHUB_TOKEN.`,
+    );
+  }
+
   const destDir = join(workspaceRoot, moduleName);
   console.log(`Downloading ${moduleName} (${entry.repo})...`);
 
@@ -126,6 +141,16 @@ async function scaffoldStandaloneApp(
   console.log(`Done: ${moduleName}\n`);
 }
 
+function copyComposeTemplate(targetRoot: string, tier: "lite" | "paid") {
+  const templatePath = join(__dirname, "templates", `docker-compose.${tier}.yml`);
+  const destPath = join(targetRoot, "docker-compose.yml");
+  if (!existsSync(templatePath)) {
+    throw new Error(`Missing bundled template: ${templatePath}`);
+  }
+  copyFileSync(templatePath, destPath);
+  console.log("Created docker-compose.yml\n");
+}
+
 async function installModule(
   moduleName: string,
   targetRoot: string,
@@ -139,8 +164,9 @@ async function installModule(
   }
 
   if (entry.standalone) {
+    const flagHint = entry.tier === "free" ? " --lite" : " --token <github_pat>";
     throw new Error(
-      `"${moduleName}" is a standalone demo template, not an injectable module. Run "arkrealm init <dir> --lite" instead.`,
+      `"${moduleName}" is a standalone starter app, not an injectable module. Run "arkrealm init <dir>${flagHint}" instead.`,
     );
   }
 
@@ -163,7 +189,7 @@ async function installModule(
     const manifestPath = join(tmpDir, "module.manifest.json");
     if (!existsSync(manifestPath)) {
       throw new Error(
-        `"${moduleName}" is a standalone template, not an injectable module. Run "arkrealm init <dir> --lite" instead.`,
+        `"${moduleName}" does not include a module.manifest.json file.`,
       );
     }
 
@@ -205,9 +231,40 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   return idx !== -1 ? args[idx + 1] : undefined;
 }
 
+function printHelp() {
+  console.log(`ArkRealm CLI v${getCliVersion()}\n`);
+  console.log("Commands:");
+  console.log(
+    "  arkrealm init [dir] --lite              Scaffold free full-stack demo (auth-api-demo + auth-ui-demo)",
+  );
+  console.log(
+    "  arkrealm init [dir] --token <pat>       Scaffold paid full-stack starter (auth-api + auth-ui)",
+  );
+  console.log(
+    "  arkrealm add <module> [--token <pat>]   Inject a manifest-based module into an existing project",
+  );
+  console.log("\nOptions:");
+  console.log("  --lite            Use free public demo repositories");
+  console.log("  --token <pat>     GitHub Personal Access Token (or set ARKREALM_GITHUB_TOKEN)");
+  console.log("  -v, --version     Show CLI version");
+  console.log("  -h, --help        Show this help message");
+  console.log("\nAvailable entries:", Object.keys(modules).join(", "));
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const command = args[0];
+
+  if (args.includes("-v") || args.includes("--version")) {
+    console.log(getCliVersion());
+    return;
+  }
+
+  if (!command || args.includes("-h") || args.includes("--help")) {
+    printHelp();
+    return;
+  }
+
   const token =
     getFlagValue(args, "--token") ?? process.env.ARKREALM_GITHUB_TOKEN;
 
@@ -238,32 +295,48 @@ async function main() {
         ".env.local",
         token,
       );
+      copyComposeTemplate(targetRoot, "lite");
 
-      console.log("ArkRealm Lite stack ready! Run these commands to start:\n");
-      console.log(
-        "  1. Start Backend API in background (http://localhost:3000):",
-      );
-      console.log(
-        `     cd ${join(dirArg, "auth-api-demo")} && docker compose up --build -d\n`,
-      );
-      console.log("  2. Start Next.js Frontend (http://localhost:3001):");
-      console.log("     cd ../auth-ui-demo && pnpm install && pnpm dev\n");
+      console.log("ArkRealm Lite stack ready! Start all services with:\n");
+      if (dirArg !== ".") {
+        console.log(`  cd ${dirArg} && docker compose up --build -d\n`);
+      } else {
+        console.log("  docker compose up --build -d\n");
+      }
+      console.log("Endpoints:");
+      console.log("  UI:  http://localhost:3001");
+      console.log("  API: http://localhost:3000/docs\n");
       return;
     }
 
-    console.log("Usage: arkrealm init [dir] --lite");
-    process.exit(1);
+    if (!token) {
+      throw new Error(
+        'Pass --lite for the free demo, or provide --token <github_pat> (or ARKREALM_GITHUB_TOKEN) for the full production starter.',
+      );
+    }
+
+    console.log(
+      `Initializing ArkRealm Production full-stack starter in ${targetRoot}...\n`,
+    );
+    await scaffoldStandaloneApp("auth-api", targetRoot, ".env", token);
+    await scaffoldStandaloneApp("auth-ui", targetRoot, ".env.local", token);
+    copyComposeTemplate(targetRoot, "paid");
+
+    console.log("ArkRealm Production stack ready! Next steps:\n");
+    console.log("  1. Review secrets in auth-api/.env and auth-ui/.env.local");
+    if (dirArg !== ".") {
+      console.log(`  2. cd ${dirArg} && docker compose up --build -d\n`);
+    } else {
+      console.log("  2. docker compose up --build -d\n");
+    }
+    console.log("Endpoints:");
+    console.log("  UI:  http://localhost:3001");
+    console.log("  API: http://localhost:3000/docs\n");
+    return;
   }
 
-  console.log("ArkRealm CLI\n");
-  console.log("Commands:");
-  console.log(
-    "  arkrealm init [dir] --lite       Scaffold free full-stack demo (API + UI)",
-  );
-  console.log(
-    "  arkrealm add <module> [--token]  Add a module to current project",
-  );
-  console.log("\nAvailable modules:", Object.keys(modules).join(", "));
+  printHelp();
+  process.exit(1);
 }
 
 main().catch((err) => {

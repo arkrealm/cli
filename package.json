@@ -14,7 +14,8 @@
     "url": "https://github.com/arkrealm/cli.git"
   },
   "scripts": {
-    "build": "tsc && cp src/registry.json dist/registry.json && chmod +x dist/index.js"
+    "typecheck": "tsc --noEmit",
+    "build": "rm -rf dist && tsc && cp src/registry.json dist/registry.json && cp -r templates dist/templates && chmod +x dist/index.js"
   },
   "dependencies": {
     "giget": "^2.0.0"

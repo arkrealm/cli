@@ -14,11 +14,13 @@
   "auth-api": {
     "repo": "github:arkrealm/auth-api",
     "tier": "paid",
-    "description": "Production authentication API starter module"
+    "standalone": true,
+    "description": "Production authentication API starter"
   },
   "auth-ui": {
     "repo": "github:arkrealm/auth-ui",
     "tier": "paid",
-    "description": "Production Next.js authentication UI starter module"
+    "standalone": true,
+    "description": "Production Next.js authentication UI starter"
   }
 }
